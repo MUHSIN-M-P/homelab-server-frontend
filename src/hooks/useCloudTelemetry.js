@@ -1,0 +1,168 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { DEVICE_ID, METRICS_LIMIT, REFRESH_MS } from '../lib/constants'
+import { historyFromRows, isOnline, normalizeDevice } from '../lib/cloud'
+import { supabase } from '../lib/supabase'
+
+const MAX_EVENTS = 8
+
+const initialState = {
+  phase: 'loading', // 'loading' | 'ready' | 'error'
+  device: null, // devices row (id, name, model, last_seen)
+  latest: null, // newest device_metrics point
+  history: [], // all fetched points, oldest first
+  events: [],
+  lastUpdated: null, // last successful fetch
+  lastError: null,
+  paused: false,
+  ticking: false,
+}
+
+function messageOf(error) {
+  if (!error) return 'Unknown error'
+  const text = error.message || String(error)
+  if (/failed to fetch|networkerror|load failed/i.test(text)) return 'Could not reach Supabase'
+  return text
+}
+
+// Reads `devices` (id = oppo-f7) and the latest 500 `device_metrics` rows every
+// 15 s once the dashboard is signed in. There is no simulated fallback: on
+// failure the last-known rows stay on screen with an error banner.
+export function useCloudTelemetry() {
+  const [state, setState] = useState(initialState)
+
+  const seqRef = useRef(0)
+  const pausedRef = useRef(false)
+  const disposedRef = useRef(false)
+  const loadedRef = useRef(false)
+  const onlineRef = useRef(null)
+  const chargingRef = useRef(null)
+  const errorRef = useRef(null)
+  const eventSeqRef = useRef(0)
+
+  const load = useCallback(async ({ manual = false } = {}) => {
+    if (pausedRef.current && !manual) return
+    const seq = ++seqRef.current
+    setState((prev) => (prev.ticking ? prev : { ...prev, ticking: true }))
+
+    try {
+      const [deviceRes, metricsRes] = await Promise.all([
+        // maybeSingle: a missing row is setup state, not a query error.
+        supabase.from('devices').select('*').eq('id', DEVICE_ID).maybeSingle(),
+        supabase
+          .from('device_metrics')
+          .select('*')
+          .eq('device_id', DEVICE_ID)
+          // Newest 500 first, reversed below for the chart. Ascending + limit
+          // would return the *oldest* 500 and freeze once the table grows.
+          .order('recorded_at', { ascending: false })
+          .limit(METRICS_LIMIT),
+      ])
+
+      if (deviceRes.error) throw deviceRes.error
+      if (metricsRes.error) throw metricsRes.error
+      if (seq !== seqRef.current || disposedRef.current) return
+
+      const now = Date.now()
+      const device = normalizeDevice(deviceRes.data)
+      const history = historyFromRows(metricsRes.data)
+      const latest = history.length > 0 ? history[history.length - 1] : null
+      const lastSeen = device?.lastSeen ?? (latest ? new Date(latest.at).toISOString() : null)
+      const onlineNow = isOnline(lastSeen, now)
+      const charging = latest?.charging ?? null
+
+      const events = []
+      const push = (kind, text) => {
+        eventSeqRef.current += 1
+        events.push({ id: eventSeqRef.current, kind, text, at: now })
+      }
+
+      if (!loadedRef.current) {
+        push('ok', 'Signed in — connected to Supabase')
+        if (!deviceRes.data) push('warn', `No devices row found for "${DEVICE_ID}"`)
+        if (history.length === 0) push('warn', 'No device_metrics rows yet — waiting for a heartbeat')
+      } else {
+        if (errorRef.current) push('ok', 'Supabase reachable again')
+        if (onlineRef.current !== onlineNow) {
+          push(
+            onlineNow ? 'ok' : 'warn',
+            onlineNow ? 'Oppo F7 is online — heartbeat resumed' : 'Oppo F7 marked offline — heartbeat is stale',
+          )
+        }
+        if (chargingRef.current !== null && charging !== null && chargingRef.current !== charging) {
+          push('info', charging ? 'Battery started charging' : 'Battery stopped charging')
+        }
+      }
+
+      loadedRef.current = true
+      onlineRef.current = onlineNow
+      chargingRef.current = charging
+      errorRef.current = null
+
+      setState((prev) => ({
+        ...prev,
+        phase: 'ready',
+        device,
+        latest,
+        history,
+        events: [...events.reverse(), ...prev.events].slice(0, MAX_EVENTS),
+        lastUpdated: now,
+        lastError: null,
+        ticking: false,
+      }))
+    } catch (error) {
+      if (seq !== seqRef.current || disposedRef.current) return
+      const message = messageOf(error)
+      const events = []
+      if (!errorRef.current) {
+        eventSeqRef.current += 1
+        events.push({ id: eventSeqRef.current, kind: 'warn', text: `Supabase request failed — ${message}`, at: Date.now() })
+        errorRef.current = message
+      }
+      setState((prev) => ({
+        ...prev,
+        phase: prev.phase === 'ready' ? 'ready' : 'error',
+        events: [...events, ...prev.events].slice(0, MAX_EVENTS),
+        lastError: message,
+        ticking: false,
+      }))
+    }
+  }, [])
+
+  useEffect(() => {
+    disposedRef.current = false
+    // Deferred one tick so the effect itself doesn't call setState synchronously.
+    const kickoff = setTimeout(() => load(), 0)
+    const timer = setInterval(() => load(), REFRESH_MS)
+
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') load()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+
+    return () => {
+      disposedRef.current = true
+      clearTimeout(kickoff)
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [load])
+
+  const setPaused = useCallback((paused) => {
+    if (pausedRef.current === paused) return
+    pausedRef.current = paused
+    eventSeqRef.current += 1
+    const event = {
+      id: eventSeqRef.current,
+      kind: 'info',
+      text: paused ? 'Auto-refresh paused' : 'Auto-refresh resumed',
+      at: Date.now(),
+    }
+    setState((prev) => ({ ...prev, paused, events: [event, ...prev.events].slice(0, MAX_EVENTS) }))
+  }, [])
+
+  const refresh = useCallback(() => {
+    load({ manual: true })
+  }, [load])
+
+  return { ...state, setPaused, refresh }
+}
