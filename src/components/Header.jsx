@@ -6,6 +6,7 @@ import BrandMark from './BrandMark'
 export default function Header({
   online,
   hasData,
+  error,
   paused,
   lastUpdated,
   ticking,
@@ -18,7 +19,8 @@ export default function Header({
   const PauseIcon = paused ? Play : Pause
 
   let status
-  if (!hasData) status = { label: 'Connecting…', tone: 'idle' }
+  if (!hasData && error) status = { label: 'Read failed', tone: 'off' }
+  else if (!hasData) status = { label: 'Connecting…', tone: 'idle' }
   else if (online) status = { label: 'Device online', tone: 'live' }
   else status = { label: 'Device offline', tone: 'off' }
 

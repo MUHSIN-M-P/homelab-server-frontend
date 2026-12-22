@@ -93,6 +93,7 @@ function Dashboard({ session, onSignOut }) {
       <Header
         online={online}
         hasData={hasData}
+        error={lastError}
         paused={paused}
         lastUpdated={lastUpdated}
         ticking={ticking}
@@ -109,7 +110,7 @@ function Dashboard({ session, onSignOut }) {
         <Notice
           tone="error"
           title="Supabase request failed."
-          message={`Showing the last data loaded in this tab; retrying every ${REFRESH_MS / 1000} s.`}
+          message={`Showing the data that could be read; retrying every ${REFRESH_MS / 1000} s.`}
           detail={lastError}
           ticking={ticking}
           onRetry={refresh}

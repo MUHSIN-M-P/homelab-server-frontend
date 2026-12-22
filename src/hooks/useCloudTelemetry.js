@@ -38,6 +38,7 @@ export function useCloudTelemetry() {
   const chargingRef = useRef(null)
   const errorRef = useRef(null)
   const eventSeqRef = useRef(0)
+  const dataRef = useRef({ device: null, latest: null, history: [] })
 
   const load = useCallback(async ({ manual = false } = {}) => {
     if (pausedRef.current && !manual) return
@@ -58,14 +59,22 @@ export function useCloudTelemetry() {
           .limit(METRICS_LIMIT),
       ])
 
-      if (deviceRes.error) throw deviceRes.error
-      if (metricsRes.error) throw metricsRes.error
+      // One denied/broken table should not blank the whole dashboard, so a
+      // partial failure keeps the other table's fresh data and shows a banner.
+      const failures = []
+      if (deviceRes.error) failures.push({ table: 'devices', error: deviceRes.error })
+      if (metricsRes.error) failures.push({ table: 'device_metrics', error: metricsRes.error })
+      if (failures.length === 2) throw failures[0].error
       if (seq !== seqRef.current || disposedRef.current) return
 
       const now = Date.now()
-      const device = normalizeDevice(deviceRes.data)
-      const history = historyFromRows(metricsRes.data)
-      const latest = history.length > 0 ? history[history.length - 1] : null
+      const device = deviceRes.error ? dataRef.current.device : normalizeDevice(deviceRes.data)
+      const history = metricsRes.error ? dataRef.current.history : historyFromRows(metricsRes.data)
+      const latest = metricsRes.error ? dataRef.current.latest : history.length > 0 ? history[history.length - 1] : null
+      const failureText = failures.map((failure) => `${failure.table}: ${messageOf(failure.error)}`).join(' · ') || null
+
+      dataRef.current = { device, latest, history }
+
       const lastSeen = device?.lastSeen ?? (latest ? new Date(latest.at).toISOString() : null)
       const onlineNow = isOnline(lastSeen, now)
       const charging = latest?.charging ?? null
@@ -78,10 +87,14 @@ export function useCloudTelemetry() {
 
       if (!loadedRef.current) {
         push('ok', 'Signed in — connected to Supabase')
-        if (!deviceRes.data) push('warn', `No devices row found for "${DEVICE_ID}"`)
-        if (history.length === 0) push('warn', 'No device_metrics rows yet — waiting for a heartbeat')
+        for (const failure of failures) push('warn', `Could not read ${failure.table} — ${messageOf(failure.error)}`)
+        if (!deviceRes.error && !deviceRes.data) push('warn', `No devices row found for "${DEVICE_ID}"`)
+        if (!metricsRes.error && history.length === 0) {
+          push('warn', 'No device_metrics rows yet — waiting for a heartbeat')
+        }
       } else {
-        if (errorRef.current) push('ok', 'Supabase reachable again')
+        if (errorRef.current && !failureText) push('ok', 'Supabase reachable again')
+        if (failureText && errorRef.current !== failureText) push('warn', `Read failed — ${failureText}`)
         if (onlineRef.current !== onlineNow) {
           push(
             onlineNow ? 'ok' : 'warn',
@@ -96,7 +109,7 @@ export function useCloudTelemetry() {
       loadedRef.current = true
       onlineRef.current = onlineNow
       chargingRef.current = charging
-      errorRef.current = null
+      errorRef.current = failureText
 
       setState((prev) => ({
         ...prev,
@@ -106,7 +119,7 @@ export function useCloudTelemetry() {
         history,
         events: [...events.reverse(), ...prev.events].slice(0, MAX_EVENTS),
         lastUpdated: now,
-        lastError: null,
+        lastError: failureText,
         ticking: false,
       }))
     } catch (error) {

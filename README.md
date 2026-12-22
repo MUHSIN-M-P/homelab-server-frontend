@@ -48,9 +48,14 @@ The browser never talks to the phone. It uses the signed-in user's JWT with the 
 
 3. Create the user you will sign in with in **Supabase → Authentication → Users** (or let them sign up).
 
-4. Make sure RLS is enabled on both tables and allows the signed-in user to `select` them, e.g.:
+4. Make sure the signed-in role can actually read both tables. Missing table privileges produce **`permission denied for table devices`** — RLS policies alone are not enough:
 
    ```sql
+   -- 1. Table privileges for signed-in users (fixes "permission denied for table ...")
+   grant usage on schema public to authenticated;
+   grant select on public.devices, public.device_metrics to authenticated;
+
+   -- 2. Row Level Security
    alter table public.devices enable row level security;
    alter table public.device_metrics enable row level security;
 
@@ -60,7 +65,16 @@ The browser never talks to the phone. It uses the signed-in user's JWT with the 
      on public.device_metrics for select to authenticated using (true);
    ```
 
-   Writes are done by the phone/Edge Function with the secret key, so no insert policy is needed for the browser.
+   If the policies already exist, run only the two `grant` statements. Writes are done by the phone/Edge Function with the secret key, so no insert policy is needed for the browser.
+
+   To check what the browser role really sees, run this in the SQL editor:
+
+   ```sql
+   set role authenticated;
+   select * from public.devices where id = 'oppo-f7';
+   select count(*) from public.device_metrics where device_id = 'oppo-f7';
+   reset role;
+   ```
 
 5. Start the dev server and open **http://127.0.0.1:5173**:
 
@@ -74,16 +88,17 @@ Other scripts: `npm run build` (production bundle in `dist/`), `npm run preview`
 
 ## Expected table shapes
 
-The UI tolerates common column-name variants (see `src/lib/cloud.js`). What it reads:
+Confirmed from the live project: `device_metrics.id` is `int8`, `device_id` is `text`, `recorded_at` is `timestamptz`, `battery_percentage` is `int4`, `battery_temperature` is `numeric`. The UI also tolerates common column-name variants (see `src/lib/cloud.js`). What it reads:
 
 | Table | Columns used |
 | --- | --- |
 | `devices` | `id` (`oppo-f7`), `last_seen` (ISO timestamp), optional `name`, `model` |
-| `device_metrics` | `device_id`, `recorded_at`, and any of: `battery_level` / `battery_percent`, `battery_temperature_c` (values > 100 treated as tenths of °C), `is_charging` / `charging` / `charging_status`, `memory_percent`, `memory_used_bytes`, `memory_total_bytes`, `cpu_load` / `cpu_percent`, `cpu_cores` |
+| `device_metrics` | `device_id`, `recorded_at`, and any of: `battery_percentage` / `battery_level` / `battery_percent`, `battery_temperature` / `battery_temperature_c` (values > 100 treated as tenths of °C), `is_charging` / `charging` / `charging_status`, `memory_usage_percent` / `memory_usage` / `memory_percent`, `memory_used_bytes`, `memory_total_bytes`, `cpu_load` / `cpu_percent` / `cpu_percentage`, `cpu_cores` |
 
 Notes:
 
 - `cpu_load` (or `load_average`) values at or below the core count are treated as a 1-minute load average and converted with `load / cores × 100`. Larger values are treated as an already-computed percentage. If your backend stores something else, adjust `metricToPoint()` in `src/lib/cloud.js`.
+- If one table is unreadable (denied or down), the dashboard keeps the other table's fresh data and shows a banner naming the failing table, instead of blanking everything. When both fail, the last data stays on screen.
 - History is fetched newest-first (`.order('recorded_at', { ascending: false }).limit(500)`) and reversed client-side for the chart. Ordering ascending with `.limit(500)` would return the *oldest* 500 rows and freeze the chart once the table grows past the limit.
 - The device row is read with `.maybeSingle()` so a missing row shows a warning in the session log instead of failing the whole query.
 

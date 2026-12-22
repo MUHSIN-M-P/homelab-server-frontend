@@ -83,7 +83,15 @@ export function metricToPoint(row) {
   const totalBytes = pickNumber(row.memory_total_bytes, row.memory_total, row.mem_total_bytes)
   const usedBytes = pickNumber(row.memory_used_bytes, row.memory_used, row.mem_used_bytes)
 
-  let memory = pickNumber(row.memory_percent, row.memory_usage_percent, row.memory_pct, row.mem_percent)
+  let memory = pickNumber(
+    row.memory_percent,
+    row.memory_percentage,
+    row.memory_usage_percent,
+    row.memory_usage,
+    row.memory_pct,
+    row.mem_percent,
+    row.mem_usage,
+  )
   if (memory === null && totalBytes && usedBytes !== null) memory = (usedBytes / totalBytes) * 100
   if (memory !== null) memory = clamp(round(memory, 1), 0, 100)
 
@@ -92,7 +100,7 @@ export function metricToPoint(row) {
   // `cpu_load` may hold a percentage or the 1-minute load average. Values at or
   // below the core count are treated as a load average and converted, which
   // matches the phone's own /api/system numbers (load 22 on 8 cores ≈ 279%).
-  let cpu = pickNumber(row.cpu_percent, row.cpu_usage_percent, row.cpu_usage)
+  let cpu = pickNumber(row.cpu_percent, row.cpu_percentage, row.cpu_usage_percent, row.cpu_usage)
   if (cpu === null) {
     const load = pickNumber(row.cpu_load, row.load_average)
     if (load !== null) {
@@ -108,7 +116,14 @@ export function metricToPoint(row) {
   return {
     at,
     battery: (() => {
-      const level = pickNumber(row.battery_level, row.battery_percent, row.battery, row.level)
+      const level = pickNumber(
+        row.battery_level,
+        row.battery_percentage,
+        row.battery_percent,
+        row.battery_pct,
+        row.battery,
+        row.level,
+      )
       return level === null ? null : clamp(round(level, 1), 0, 100)
     })(),
     temperature: temperatureOf(row),
