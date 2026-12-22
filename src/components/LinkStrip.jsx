@@ -5,8 +5,8 @@ import { ChevronRight, ShieldCheck } from 'lucide-react'
 // the static app on Vercel reads it with the signed-in user's JWT.
 const NODES = ['Oppo F7', 'Heartbeat', 'Supabase', 'Vercel', 'Browser']
 
-export default function LinkStrip({ online, hasData }) {
-  const tone = !hasData ? 'idle' : online ? 'live' : 'off'
+export default function LinkStrip({ status, connecting }) {
+  const tone = connecting ? 'idle' : status === 'live' ? 'live' : status === 'late' ? 'late' : 'off'
 
   return (
     <section className="linkstrip" aria-label="Data path">

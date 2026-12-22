@@ -4,7 +4,8 @@ import { REFRESH_MS } from '../lib/constants'
 import BrandMark from './BrandMark'
 
 export default function Header({
-  online,
+  status,
+  connecting,
   hasData,
   error,
   paused,
@@ -18,11 +19,12 @@ export default function Header({
 }) {
   const PauseIcon = paused ? Play : Pause
 
-  let status
-  if (!hasData && error) status = { label: 'Read failed', tone: 'off' }
-  else if (!hasData) status = { label: 'Connecting…', tone: 'idle' }
-  else if (online) status = { label: 'Device online', tone: 'live' }
-  else status = { label: 'Device offline', tone: 'off' }
+  let badge
+  if (connecting) badge = { label: 'Connecting…', tone: 'idle' }
+  else if (error && !hasData) badge = { label: 'Read failed', tone: 'off' }
+  else if (status === 'live') badge = { label: 'Device online', tone: 'live' }
+  else if (status === 'late') badge = { label: 'Heartbeat late', tone: 'warn' }
+  else badge = { label: 'Device offline', tone: 'off' }
 
   let meta
   if (paused) meta = lastUpdated ? `Paused · last read ${formatAgo(now - lastUpdated)}` : 'Paused'
@@ -39,9 +41,9 @@ export default function Header({
       </div>
 
       <div className="topbar__controls">
-        <span className={`badge badge--${status.tone}`}>
+        <span className={`badge badge--${badge.tone}`}>
           <span className="badge__dot" aria-hidden="true" />
-          {status.label}
+          {badge.label}
         </span>
         <span className="topbar__meta" aria-live="off">
           {meta}

@@ -1,9 +1,17 @@
 // Supabase row identity and refresh cadence.
-// The device row is re-read every 15 s so the dashboard can show "offline"
-// even when the phone stops sending heartbeats altogether.
+// The `devices` row is tiny, so it is re-read often: that is what drives the
+// online/late/offline state. The 500-row history is read less often.
 export const DEVICE_ID = 'oppo-f7'
-export const REFRESH_MS = 15000
-export const ONLINE_THRESHOLD_MS = 180000 // 3 minutes
+export const REFRESH_MS = 5000 // devices.last_seen poll
+export const METRICS_REFRESH_MS = 30000 // device_metrics history poll
+
+// The phone must write a heartbeat every minute. At 60 s the badge turns amber
+// ("late"); after 1 min + 5 s grace it is reported offline.
+export const HEARTBEAT_MS = 60000
+export const STALE_AFTER_MS = HEARTBEAT_MS
+export const OFFLINE_GRACE_MS = 5000
+export const ONLINE_THRESHOLD_MS = HEARTBEAT_MS + OFFLINE_GRACE_MS
+
 export const METRICS_LIMIT = 500
 
 // Samples kept in the small sparklines on the vitals cards.

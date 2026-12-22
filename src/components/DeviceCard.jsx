@@ -2,7 +2,7 @@ import { Smartphone } from 'lucide-react'
 import { DEVICE_PROFILE } from '../lib/device'
 import { formatAgo, formatClock, formatPercent } from '../lib/format'
 
-export default function DeviceCard({ device, latest, history, now, online }) {
+export default function DeviceCard({ device, latest, history, now, status }) {
   const lastSeen = device?.lastSeen ?? (latest ? new Date(latest.at).toISOString() : null)
   const lastSeenMs = lastSeen ? Date.parse(lastSeen) : null
   const age = lastSeenMs !== null && Number.isFinite(lastSeenMs) ? Math.max(0, now - lastSeenMs) : null
@@ -42,7 +42,9 @@ export default function DeviceCard({ device, latest, history, now, online }) {
             {device?.name ?? DEVICE_PROFILE.name}
           </h2>
         </div>
-        <span className={`chip ${online ? 'chip--on' : 'chip--off'}`}>{online ? 'Online' : 'Offline'}</span>
+        <span className={`chip ${status === 'live' ? 'chip--on' : status === 'late' ? 'chip--warn' : 'chip--off'}`}>
+          {status === 'live' ? 'Online' : status === 'late' ? 'Late' : 'Offline'}
+        </span>
       </header>
 
       <dl className="kv">

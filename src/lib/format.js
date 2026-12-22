@@ -8,13 +8,18 @@ export function formatClock(at) {
   })
 }
 
+export function formatDuration(elapsedMs) {
+  const seconds = Math.max(0, Math.round(elapsedMs / 1000))
+  if (seconds < 60) return `${seconds}s`
+  const minutes = Math.floor(seconds / 60)
+  const rest = seconds % 60
+  return `${minutes}m ${String(rest).padStart(2, '0')}s`
+}
+
 export function formatAgo(elapsedMs) {
   const seconds = Math.max(0, Math.round(elapsedMs / 1000))
   if (seconds < 1) return 'just now'
-  if (seconds < 60) return `${seconds}s ago`
-  const minutes = Math.floor(seconds / 60)
-  const rest = seconds % 60
-  return `${minutes}m ${String(rest).padStart(2, '0')}s ago`
+  return `${formatDuration(elapsedMs)} ago`
 }
 
 export function formatUptime(totalSeconds) {

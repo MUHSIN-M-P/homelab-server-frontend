@@ -1,4 +1,4 @@
-import { DEVICE_ID, ONLINE_THRESHOLD_MS } from './constants'
+import { DEVICE_ID, ONLINE_THRESHOLD_MS, STALE_AFTER_MS } from './constants'
 
 // The exact column names of `device_metrics` were not available when this was
 // written, so each reader accepts the common variants and returns null when a
@@ -161,6 +161,16 @@ export function historyFromRows(rows) {
 export function isOnline(lastSeen, now = Date.now()) {
   const at = toTimestamp(lastSeen)
   return at !== null && now - at < ONLINE_THRESHOLD_MS
+}
+
+// 'live' → 'late' (one heartbeat missed) → 'offline' (two missed).
+export function heartbeatState(lastSeen, now = Date.now()) {
+  const at = toTimestamp(lastSeen)
+  if (at === null) return 'unknown'
+  const age = now - at
+  if (age < STALE_AFTER_MS) return 'live'
+  if (age < ONLINE_THRESHOLD_MS) return 'late'
+  return 'offline'
 }
 
 export function lastSeenAge(lastSeen, now = Date.now()) {

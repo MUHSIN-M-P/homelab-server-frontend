@@ -14,9 +14,9 @@ import SetupScreen from './components/SetupScreen'
 import { useAuth } from './hooks/useAuth'
 import { useCloudTelemetry } from './hooks/useCloudTelemetry'
 import { useNow } from './hooks/useNow'
-import { isOnline } from './lib/cloud'
-import { REFRESH_MS, SPARK_POINTS } from './lib/constants'
-import { formatAgo, formatTemperature } from './lib/format'
+import { heartbeatState } from './lib/cloud'
+import { HEARTBEAT_MS, METRICS_REFRESH_MS, ONLINE_THRESHOLD_MS, REFRESH_MS, SPARK_POINTS } from './lib/constants'
+import { formatAgo, formatDuration, formatTemperature } from './lib/format'
 
 export default function App() {
   const auth = useAuth()
@@ -35,7 +35,11 @@ function Dashboard({ session, onSignOut }) {
   const now = useNow(1000)
 
   const lastSeen = device?.lastSeen ?? (latest ? new Date(latest.at).toISOString() : null)
-  const online = isOnline(lastSeen, now)
+  // live | late | offline | unknown. 'unknown' (no heartbeat row at all) is
+  // reported as offline as soon as the first read finishes.
+  const status = heartbeatState(lastSeen, now)
+  const online = status === 'live'
+  const late = status === 'late'
   const lastSeenMs = lastSeen ? Date.parse(lastSeen) : null
   const lastSeenAge = lastSeenMs !== null && Number.isFinite(lastSeenMs) ? Math.max(0, now - lastSeenMs) : null
 
@@ -80,18 +84,19 @@ function Dashboard({ session, onSignOut }) {
 
   const coresSub = latest?.cores != null ? `${latest.cores} cores detected` : connecting ? 'Reading Supabase…' : 'Core count not reported'
 
-  const statusValue = connecting ? 'Reading' : online ? 'Online' : hasData ? 'Offline' : 'Waiting'
+  const statusValue = connecting ? 'Reading' : online ? 'Online' : late ? 'Late' : 'Offline'
   const statusSub =
     lastSeenAge !== null
       ? `Last heartbeat ${formatAgo(lastSeenAge)}`
       : connecting
         ? 'Reading Supabase…'
-        : 'No heartbeat row yet'
+        : 'No heartbeat recorded'
 
   return (
     <div className="app">
       <Header
-        online={online}
+        status={status}
+        connecting={connecting}
         hasData={hasData}
         error={lastError}
         paused={paused}
@@ -104,7 +109,7 @@ function Dashboard({ session, onSignOut }) {
         onSignOut={onSignOut}
       />
 
-      <LinkStrip online={online} hasData={hasData} />
+      <LinkStrip status={status} connecting={connecting} />
 
       {lastError ? (
         <Notice
@@ -115,11 +120,23 @@ function Dashboard({ session, onSignOut }) {
           ticking={ticking}
           onRetry={refresh}
         />
-      ) : hasData && !online ? (
+      ) : late ? (
+        <Notice
+          tone="warn"
+          title="Heartbeat is late."
+          message={`No heartbeat for ${formatDuration(lastSeenAge)} — expected about every ${HEARTBEAT_MS / 1000} s. Marked offline after ${ONLINE_THRESHOLD_MS / 1000} s.`}
+          ticking={ticking}
+          onRetry={refresh}
+        />
+      ) : !connecting && !online ? (
         <Notice
           tone="warn"
           title="Oppo F7 is offline."
-          message={`Showing the last rows stored in Supabase. The dashboard keeps checking every ${REFRESH_MS / 1000} s.`}
+          message={
+            hasData
+              ? `Showing the last rows stored in Supabase. The dashboard keeps checking every ${REFRESH_MS / 1000} s.`
+              : 'No heartbeat has been recorded yet. Waiting for the phone to write to Supabase.'
+          }
           detail={lastSeenAge !== null ? `Last heartbeat ${formatAgo(lastSeenAge)}.` : null}
           ticking={ticking}
           onRetry={refresh}
@@ -163,13 +180,13 @@ function Dashboard({ session, onSignOut }) {
         <StatCard
           label="Device status"
           icon={HeartPulse}
-          accent={online ? 'var(--green)' : connecting ? 'var(--faint)' : 'var(--red)'}
+          accent={connecting ? 'var(--faint)' : online ? 'var(--green)' : late ? 'var(--amber)' : 'var(--red)'}
           value={statusValue}
           status
-          alert={!online && !connecting && hasData}
+          alert={!online && !late && !connecting}
           sub={statusSub}
           sparkValues={heartbeatSpark}
-          sparkColor={online ? 'var(--green)' : connecting ? 'var(--faint)' : 'var(--red)'}
+          sparkColor={connecting ? 'var(--faint)' : online ? 'var(--green)' : late ? 'var(--amber)' : 'var(--red)'}
           emptySparkLabel="Sample gap (s)"
         />
       </section>
@@ -178,7 +195,7 @@ function Dashboard({ session, onSignOut }) {
         <PerformanceChart history={history} active={metric} onChange={setMetric} />
 
         <aside className="side-stack" aria-label="Device and activity">
-          <DeviceCard device={device} latest={latest} history={history} now={now} online={online} />
+          <DeviceCard device={device} latest={latest} history={history} now={now} status={status} />
           <ActivityCard events={events} />
         </aside>
       </div>
@@ -187,7 +204,9 @@ function Dashboard({ session, onSignOut }) {
 
       <footer className="page-footer">
         <span>HomeLab · Oppo F7 · Supabase → Vercel</span>
-        <span>devices · device_metrics · {REFRESH_MS / 1000} s refresh · {session.user?.email}</span>
+        <span>
+          devices every {REFRESH_MS / 1000} s · history every {METRICS_REFRESH_MS / 1000} s · {session.user?.email}
+        </span>
       </footer>
     </div>
   )

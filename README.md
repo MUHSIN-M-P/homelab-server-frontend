@@ -13,8 +13,8 @@ The browser never talks to the phone. It uses the signed-in user's JWT with the 
 ## What the dashboard does
 
 - **Login first.** `useAuth` restores any saved session with `supabase.auth.getSession()`, follows `onAuthStateChange()`, signs in with `signInWithPassword({ email, password })` and signs out with `signOut()`. No device or metric query runs until a session exists.
-- **Device status** from `devices.select('*').eq('id', 'oppo-f7').maybeSingle()`. The phone is **online** when `Date.now() - new Date(last_seen).getTime() < 180_000` (3 minutes). The query is re-run **every 15 seconds**, so the dashboard shows *offline* even if the phone stops sending heartbeats completely.
-- **History** from `device_metrics` for `device_id = 'oppo-f7'`, limit 500 rows, drawn oldest → newest.
+- **Device status** from `devices.select('*').eq('id', 'oppo-f7').maybeSingle()`, re-read **every 5 seconds** (the row is tiny). A heartbeat is expected every **60 s**: at 60 s the badge turns amber **late**, and at **60 s + 5 s** (65 s) the phone is **offline**. If there is no `last_seen` / no heartbeat row at all, the first completed read reports **offline** immediately instead of "waiting".
+- **History** from `device_metrics` for `device_id = 'oppo-f7'`, limit 500 rows, drawn oldest → newest. History is re-read **every 30 seconds**; the 5 s device read only drives the heartbeat state, so the 500-row payload is not downloaded every 5 s.
 - **Four vitals cards** — Battery, Memory usage, CPU load, Device status — each with a sparkline of the last 24 samples.
 - **Performance history chart** with three switchable channels:
   - **Battery** — charge % (area) plus battery temperature (dashed line, right axis).
@@ -152,13 +152,40 @@ homelab-dashboard/
 3. Deploy. Vercel serves the static bundle over HTTPS; `/api` is not used by this frontend, so the Oppo never needs to be exposed publicly.
 4. In **Supabase → Authentication → URL Configuration**, add the Vercel domain to the Site URL / redirect URLs if you use email confirmation or magic links.
 
+## How fast is offline detection?
+
+The badge, notice and status card are recomputed every second from `last_seen`, so the flip happens at the threshold itself — the 5 s device poll only picks up new heartbeats, it does not delay declaring the old one dead:
+
+```
+late     = last_seen is 60 s old
+offline  = last_seen is 65 s old (60 s heartbeat + 5 s grace)
+shown    ≈ 65 s after the last heartbeat, rounded up to the next 1 s clock tick
+```
+
+That is the whole point of the 5 s device read: no 3-minute wait, and the 500-row history is only fetched every 30 s.
+
+Measure the backend's real cadence to confirm it writes every minute:
+
+```sql
+select recorded_at,
+       recorded_at - lag(recorded_at) over (order by recorded_at) as gap
+from public.device_metrics
+where device_id = 'oppo-f7'
+order by recorded_at desc
+limit 10;
+```
+
+If the phone writes less often than every 60 s, expect false offline alarms — either make the backend insert every 60 s or raise `HEARTBEAT_MS` in `src/lib/constants.js` to the measured gap. `OFFLINE_GRACE_MS` (5 s) is the cushion above that.
+
 ## Tuning
 
 Edit `src/lib/constants.js`:
 
 - `DEVICE_ID` — `'oppo-f7'`
-- `REFRESH_MS` — `15000` (15 s). The device query and history refresh both use it, and the header/chart text reads from it.
-- `ONLINE_THRESHOLD_MS` — `180000` (3 minutes)
+- `REFRESH_MS` — `5000` (5 s): `devices.last_seen` poll, drives online/late/offline
+- `METRICS_REFRESH_MS` — `30000` (30 s): `device_metrics` history poll
+- `HEARTBEAT_MS` — `60000`: heartbeat must arrive this often; turns **late** at this age
+- `OFFLINE_GRACE_MS` — `5000`: extra grace after `HEARTBEAT_MS` before **offline** (offline at 65 s)
 - `METRICS_LIMIT` — `500`
 - `SPARK_POINTS` — `24` samples shown in the card sparklines
 
